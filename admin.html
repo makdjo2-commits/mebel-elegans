@@ -6,20 +6,26 @@ $('bulkFile').onchange=()=>{batch=[];$('bulkRun').disabled=true;$('bulkRows').re
 $('bulkPreview').onclick=async()=>{batch=[];$('bulkRun').disabled=true;$('bulkRows').replaceChildren();try{const f=$('bulkFile').files[0];if(!f||f.size>100*1024*1024)throw Error('Выберите ZIP до 100 МБ');if(!window.JSZip)throw Error('Библиотека ZIP не загрузилась');const z=await JSZip.loadAsync(f);const m=JSON.parse(await z.file('products.json').async('string'));if(!Array.isArray(m)||!m.length||m.length>100)throw Error('Нужно от 1 до 100 товаров');await loadCats();const seen=new Set();for(const r of m){if(!r.name||!r.article||seen.has(r.article)||!Array.isArray(r.photos)||!r.photos.length)throw Error('Неверная карточка или повтор артикула');seen.add(r.article);const normalizedCategory=s=>String(s??'').normalize('NFKC').toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/(^|\/)\s*товары\s*:\s*/g,'$1').replace(/\s*\/\s*/g,' / ').replace(/\s+/g,' ').trim();
 function resolveImportCategory(raw){
  const target=normalizedCategory(raw);
- let matches=cats.filter(c=>normalizedCategory(path(c))===target);
- if(matches.length===1)return matches[0];
- if(matches.length>1)throw Error('Неоднозначный полный путь категории: '+raw+' — '+matches.map(path).join('; '));
+ const exact=cats.filter(c=>normalizedCategory(path(c))===target);
+ if(exact.length===1)return exact[0];
+ if(exact.length>1)throw Error('Неоднозначный полный путь категории: '+raw+' — '+exact.map(path).join('; '));
  const parts=target.split('/').map(x=>x.trim()).filter(Boolean);
- for(let i=parts.length-1;i>0;i--){
-  const parent=parts.slice(0,i).join(' / ');
-  matches=cats.filter(c=>normalizedCategory(path(c))===parent);
+ // Ищем ближайший существующий раздел, начиная с последнего уровня импорта.
+ // Например: «Гостиные / Витрины / Двухдверные» -> «Товары: Витрины».
+ for(let i=parts.length-1;i>=0;i--){
+  const token=parts[i];
+  const matches=cats.filter(c=>normalizedCategory(c.name)===token);
   if(matches.length===1)return matches[0];
-  if(matches.length>1)throw Error('Неоднозначный родительский раздел для '+raw+': '+matches.map(path).join('; '));
+  if(matches.length>1)throw Error('Категория «'+token+'» встречается в нескольких разделах. Уточни путь: '+matches.map(path).join('; '));
  }
- const leaf=parts[parts.length-1]||target;
- matches=cats.filter(c=>normalizedCategory(c.name)===leaf);
- if(matches.length===1)return matches[0];
- if(matches.length>1)throw Error('Категория «'+leaf+'» встречается в нескольких разделах. Уточни путь: '+matches.map(path).join('; '));
+ // Последняя попытка: совпадение по окончанию полного пути, если названия
+ // верхних разделов в ZIP и в каталоге отличаются.
+ const suffixMatches=cats.filter(c=>{
+  const cp=normalizedCategory(path(c));
+  return parts.some(part=>cp===part||cp.endsWith(' / '+part));
+ });
+ if(suffixMatches.length===1)return suffixMatches[0];
+ if(suffixMatches.length>1)throw Error('Неоднозначный раздел для «'+raw+'»: '+suffixMatches.map(path).join('; '));
  throw Error('Не найден раздел «'+raw+'». Проверь названия разделов в каталоге.');
 }
 const matchedCategory=resolveImportCategory(r.category);const files=[];for(const n of r.photos){const entry=z.file(n);if(!entry||! /\.(webp|png|jpe?g)$/i.test(n))throw Error('Неверное фото: '+n);const blob=await entry.async('blob');if(blob.size>20*1024*1024)throw Error('Фото слишком большое');files.push({blob,n})}batch.push({r,cat:matchedCategory.id,files});const a=document.createElement('article');a.textContent=r.name+' — '+r.dimensions+' — '+r.category;$('bulkRows').append(a)}$('bulkRun').disabled=false;bs('Готово к загрузке: '+batch.length)}catch(e){batch=[];bs(e.message)}};
